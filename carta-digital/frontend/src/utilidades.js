@@ -14,6 +14,12 @@ export const ESTADOS = {
 
 export const CODIGO_PEDIDO = /^[A-Z2-9]{8}$/;
 
+// Solo rutas internas ("/algo"): evita redirecciones abiertas a otros sitios
+// después del login (?volver=//sitio-malo.com).
+export function rutaSegura(v) {
+  return typeof v === 'string' && /^\/(?![/\\])[\w\-/]*$/.test(v) ? v : '/';
+}
+
 // Lee un formulario como objeto, sin campos vacíos. Las contraseñas no se recortan.
 export function datosDe(form) {
   const datos = {};

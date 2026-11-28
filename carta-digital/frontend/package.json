@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test --test-reporter=spec \"pruebas/*.test.js\""
   },
   "dependencies": {
     "react": "19.3.1",

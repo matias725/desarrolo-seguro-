@@ -32,3 +32,17 @@ rules:
     message: Posible credencial escrita en el código. Usa variables de entorno / SSM.
     pattern-regex: (?i)(password|secret|api_?key|token)\s*[:=]\s*['"][A-Za-z0-9_\-/+=]{12,}['"]
     paths: { include: [src/] }
+  - id: carta-react-html-sin-escapar
+    languages: [javascript]
+    severity: ERROR
+    message: >-
+      dangerouslySetInnerHTML inserta HTML sin escapar en la página. Si el texto
+      viene de usuarios (comentarios, notas) es XSS almacenado (CWE-79, ASVS 1.2.1 y
+      3.2.2). Pinta el texto como contenido de React (se escapa solo) o crea los
+      elementos (<strong>, <br/>) con JSX.
+    metadata: { cwe: "CWE-79", asvs: "1.2.1" }
+    pattern-either:
+      - pattern: <$EL dangerouslySetInnerHTML={$X} />
+      - pattern: <$EL dangerouslySetInnerHTML={$X}>$...BODY</$EL>
+      - pattern: "{dangerouslySetInnerHTML: $X}"
+    paths: { include: [frontend/src/] }

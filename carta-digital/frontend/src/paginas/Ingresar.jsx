@@ -2,12 +2,7 @@ import { useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAccion, useAvisos, useSesion } from '../contexto.jsx';
-import { datosDe } from '../utilidades.js';
-
-// Solo rutas internas ("/algo"): evita redirecciones abiertas a otros sitios.
-export function rutaSegura(v) {
-  return typeof v === 'string' && /^\/(?![/\\])[\w\-/]*$/.test(v) ? v : '/';
-}
+import { datosDe, rutaSegura } from '../utilidades.js';
 
 export default function Ingresar() {
   const [params] = useSearchParams();

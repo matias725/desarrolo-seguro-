@@ -11,3 +11,4 @@ Dockerfile
 frontend/node_modules
 frontend/dist
 reportes
+frontend/pruebas
