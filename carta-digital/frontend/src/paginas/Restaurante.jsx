@@ -73,7 +73,8 @@ function Comentarios({ restauranteId }) {
                 <strong>{c.usuario}</strong>
                 <time dateTime={c.creado}>{fecha(c.creado)}</time>
               </div>
-              <p className="comentario__texto" dangerouslySetInnerHTML={{ __html: formatoComentario(c.comentario) }} />
+              {/* formatoComentario devuelve elementos de React: el texto se escapa (anti XSS) */}
+              <p className="comentario__texto">{formatoComentario(c.comentario)}</p>
             </li>
           ))}
         </ul>
