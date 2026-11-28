@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useAccion, useAvisos, useSesion } from '../contexto.jsx';
 import { Cargando, Estrellas } from '../componentes/Comunes.jsx';
 import { fecha, moneda } from '../utilidades.js';
+import { formatoComentario } from '../formato.js';
 import NoEncontrada from './NoEncontrada.jsx';
 
 function Plato({ item, grande, onAgregar }) {
@@ -58,6 +59,7 @@ function Comentarios({ restauranteId }) {
         }}>
           <label htmlFor="comentario">Comentando como <strong>{usuario.nombre}</strong></label>
           <textarea id="comentario" name="comentario" rows={4} required minLength={2} maxLength={1000} placeholder="¿Qué te pareció?" />
+          <p className="nota">Puedes usar **texto** para negrita.</p>
           <button type="submit" className="btn" disabled={ocupado}>Publicar comentario</button>
         </form>
       ) : (
@@ -71,8 +73,7 @@ function Comentarios({ restauranteId }) {
                 <strong>{c.usuario}</strong>
                 <time dateTime={c.creado}>{fecha(c.creado)}</time>
               </div>
-              {/* React escapa el texto: un comentario con <script> se muestra como texto (anti XSS) */}
-              <p>{c.comentario}</p>
+              <p className="comentario__texto" dangerouslySetInnerHTML={{ __html: formatoComentario(c.comentario) }} />
             </li>
           ))}
         </ul>
