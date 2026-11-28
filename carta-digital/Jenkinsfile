@@ -2,12 +2,12 @@
 // Pipeline de Carta Digital (Programación Segura · CI3064)
 //
 //   Obtener commit -> Dependencias -> Verificación de seguridad en paralelo
-//   [Pruebas | Código (Semgrep) | Dependencias (npm audit)] -> Compilación -> Despliegue (scripts/desplegar.sh <ambiente> <commit>)
+//   [Pruebas | Código (Semgrep) | Dependencias (npm audit backend + frontend)] -> Compilación -> Despliegue (scripts/desplegar.sh <ambiente> <commit>)
 //
 // Umbral de bloqueo (cualquiera detiene el pipeline y NO se despliega):
 //   - Una prueba automatizada falla (incluye las pruebas de seguridad ASVS).
 //   - Semgrep encuentra al menos 1 hallazgo de severidad ERROR (alta): inyección
-//     SQL, eval, secretos en el código, reglas p/nodejs y p/secrets.
+//     SQL, eval, secretos en el código, reglas p/nodejs, p/react (interfaz) y p/secrets.
 //   - npm audit encuentra al menos 1 vulnerabilidad HIGH o CRITICAL (CVSS >= 7)
 //     en dependencias de producción.
 //   Los hallazgos de severidad menor se informan y quedan como evidencia, pero
@@ -56,6 +56,8 @@ pipeline {
         dir(env.APP) {
           // Versiones fijadas en package.json + package-lock.json (npm ci no las cambia).
           sh 'node --version && npm --version && npm ci --no-audit --no-fund'
+          // Interfaz React: también con versiones fijadas (frontend/package-lock.json).
+          dir('frontend') { sh 'npm ci --no-audit --no-fund' }
         }
       }
     }
@@ -72,6 +74,7 @@ pipeline {
               sh '''#!/bin/bash
                 set -euo pipefail
                 mkdir -p reportes
+                (cd frontend && npm run build)   # las pruebas revisan la SPA compilada (CSP, sin inline)
                 umask 077
                 scripts/ci/bd-pruebas.sh iniciar "carta-ci-$BUILD_NUMBER" > .bd-ci.env
                 set -a; . ./.bd-ci.env; set +a
@@ -102,8 +105,8 @@ pipeline {
                 mkdir -p reportes && rm -f reportes/semgrep.json
                 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src semgrep/semgrep:1.187.0 \
                   semgrep scan --metrics=off --disable-version-check \
-                    --config p/nodejs --config p/secrets --config .semgrep/reglas.yml \
-                    --exclude tests --exclude node_modules --exclude public/vendor \
+                    --config p/nodejs --config p/react --config p/secrets --config .semgrep/reglas.yml \
+                    --exclude tests --exclude node_modules --exclude public/vendor --exclude dist \
                     --json-output=reportes/semgrep.json
                 node scripts/ci/umbral.js semgrep reportes/semgrep.json
               '''
@@ -117,7 +120,14 @@ pipeline {
                 set -uo pipefail
                 mkdir -p reportes
                 npm audit --omit=dev --json > reportes/npm-audit.json || true
-                node scripts/ci/umbral.js npm-audit reportes/npm-audit.json
+                # Interfaz: se audita TODO (incluye Vite), porque las herramientas de
+                # compilación generan el código que llega al navegador.
+                (cd frontend && npm audit --json > ../reportes/npm-audit-frontend.json) || true
+                fallo=0
+                node scripts/ci/umbral.js npm-audit reportes/npm-audit.json || fallo=1
+                echo "--- Interfaz React (frontend/) ---"
+                node scripts/ci/umbral.js npm-audit reportes/npm-audit-frontend.json "interfaz React, todas las dependencias" || fallo=1
+                exit $fallo
               '''
             }
           }

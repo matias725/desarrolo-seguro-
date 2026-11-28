@@ -1,6 +1,7 @@
 // Protección CSRF con "synchronizer token":
 // cada sesión tiene un token aleatorio; todo POST debe devolverlo
-// (campo oculto _csrf en formularios o cabecera X-CSRF-Token en fetch).
+// la interfaz React lo obtiene de GET /api/v1/auth/csrf y lo envía en la
+// cabecera X-CSRF-Token.
 const crypto = require('crypto');
 
 function generarToken(req) {
@@ -17,16 +18,18 @@ function iguales(a, b) {
 }
 
 function proteccionCsrf(req, res, next) {
-  res.locals.csrfToken = generarToken(req);
-
+  // El token se crea solo cuando la interfaz lo pide (GET /api/v1/auth/csrf):
+  // así visitar la página no crea una sesión en la base para cada visitante.
   const metodosSeguros = ['GET', 'HEAD', 'OPTIONS'];
   if (metodosSeguros.includes(req.method)) return next();
 
   const enviado = req.get('x-csrf-token') || (req.body && req.body._csrf);
-  if (enviado && iguales(enviado, req.session.csrfToken)) return next();
+  // Sin token en la sesión se rechaza siempre (evita comparar contra "undefined").
+  if (enviado && req.session.csrfToken && iguales(enviado, req.session.csrfToken)) return next();
 
   const err = new Error('Token CSRF inválido o ausente');
   err.status = 403;
+  err.expose = true; // la interfaz usa el mensaje para pedir un token nuevo
   return next(err);
 }
 

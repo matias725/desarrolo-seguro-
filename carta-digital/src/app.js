@@ -11,17 +11,12 @@ const PgSession = require('connect-pg-simple')(session);
 const config = require('./config/env');
 const { pool } = require('./config/db');
 const { proteccionCsrf } = require('./middlewares/csrf');
-const { usuarioEnVistas } = require('./middlewares/auth');
 const { noEncontrado, manejadorErrores } = require('./middlewares/errores');
-const formato = require('./utils/formato');
 const logger = require('./config/logger');
-const rutas = require('./routes');
 const api = require('./api');
 
 const app = express();
 
-app.set('views', path.join(__dirname, 'views'));
-app.set('view engine', 'ejs');
 app.set('trust proxy', /^\d+$/.test(config.trustProxy) ? Number(config.trustProxy) : config.trustProxy === 'true');
 app.disable('x-powered-by');
 
@@ -36,7 +31,7 @@ app.use(
       res.setHeader('X-Request-Id', id);
       return id;
     },
-    autoLogging: { ignore: (req) => req.url === '/health' || /^\/(css|js|img|imagenes)\//.test(req.url) },
+    autoLogging: { ignore: (req) => req.url === '/health' || /^\/(assets|img|imagenes)\//.test(req.url) },
     customLogLevel: (req, res, err) => (err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info'),
     customProps: (req) => ({ usuarioId: req.session && req.session.usuario ? req.session.usuario.id : undefined }),
     serializers: {
@@ -81,7 +76,13 @@ app.get('/health', async (req, res) => {
 });
 
 // ---- Archivos estáticos
+// Imágenes (logos y fotos de los platos).
 app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: config.esProduccion ? '7d' : 0, index: false }));
+
+// Interfaz React compilada (frontend/dist). Los archivos de /assets llevan un
+// hash en el nombre: se pueden guardar en caché un año sin riesgo.
+const DIST = path.join(__dirname, '..', 'frontend', 'dist');
+app.use('/assets', express.static(path.join(DIST, 'assets'), { immutable: true, maxAge: '1y', index: false, fallthrough: false }));
 
 // ---- Cuerpos de petición con límite de tamaño
 app.use(express.urlencoded({ extended: false, limit: '10kb' }));
@@ -105,37 +106,25 @@ app.use(
   })
 );
 
-// ---- Versión de los archivos estáticos (hash de su contenido). Se agrega a
-// las URLs de CSS/JS (?v=...) para que cada despliegue invalide la caché del
-// navegador y de Cloudflare aunque se guarden por 7 días.
-const versionEstaticos = (() => {
-  const fs = require('fs');
-  const hash = crypto.createHash('sha256');
-  const recorrer = (dir) => {
-    for (const nombre of fs.readdirSync(dir).sort()) {
-      const ruta = path.join(dir, nombre);
-      if (fs.statSync(ruta).isDirectory()) recorrer(ruta);
-      else hash.update(nombre).update(fs.readFileSync(ruta));
-    }
-  };
-  ['css', 'js'].forEach((d) => recorrer(path.join(__dirname, '..', 'public', d)));
-  return hash.digest('hex').slice(0, 10);
-})();
-
-// ---- Variables para las vistas
-app.use((req, res, next) => {
-  res.locals.v = versionEstaticos;
-  Object.assign(res.locals, formato);
-  res.locals.rutaActual = req.path;
-  res.locals.aviso = req.session.aviso || null;
-  delete req.session.aviso;
-  next();
-});
-app.use(usuarioEnVistas);
 app.use(proteccionCsrf);
 
 app.use(api);
-app.use(rutas);
+
+// URLs antiguas del PHP original (index.php?id=3) -> nueva ruta de la carta.
+app.get('/index.php', (req, res) => {
+  const id = Number(req.query.id);
+  res.redirect(301, Number.isInteger(id) && id > 0 && id < 1e9 ? `/restaurantes/${id}` : '/');
+});
+
+// Cualquier otra ruta GET de la web la resuelve React (enrutador del cliente).
+// index.html nunca se guarda en caché: así cada despliegue llega al instante.
+app.get(/^\/(?!api\/|assets\/|img\/|imagenes\/|health$).*/, (req, res, next) => {
+  if (!req.accepts('html')) return next();
+  res.set('Cache-Control', 'no-cache');
+  res.sendFile(path.join(DIST, 'index.html'), (err) => {
+    if (err) next(Object.assign(new Error('La interfaz no está compilada (cd frontend && npm run build)'), { status: 503 }));
+  });
+});
 
 app.use(noEncontrado);
 app.use(manejadorErrores);

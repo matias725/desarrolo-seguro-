@@ -6,7 +6,7 @@
 'use strict';
 const fs = require('fs');
 
-const [tipo, archivo] = process.argv.slice(2);
+const [tipo, archivo, etiqueta = 'dependencias de producción'] = process.argv.slice(2);
 let datos;
 try {
   datos = JSON.parse(fs.readFileSync(archivo, 'utf8'));
@@ -38,7 +38,7 @@ if (tipo === 'semgrep') {
   console.log('OK: 0 hallazgos de severidad ERROR');
 } else if (tipo === 'npm-audit') {
   const v = (datos.metadata && datos.metadata.vulnerabilities) || {};
-  console.log(`npm audit (dependencias de producción): ${JSON.stringify(v)}`);
+  console.log(`npm audit (${etiqueta}): ${JSON.stringify(v)}`);
   for (const [nombre, d] of Object.entries(datos.vulnerabilities || {})) {
     console.log(`  [${['high', 'critical'].includes(d.severity) ? 'BLOQUEA' : 'informa'}] ${nombre} (${d.severity}) ${d.range || ''}`);
   }

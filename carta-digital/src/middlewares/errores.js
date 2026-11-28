@@ -1,5 +1,4 @@
 const config = require('../config/env');
-const formato = require('../utils/formato');
 
 function noEncontrado(req, res, next) {
   const err = new Error('Página no encontrada');
@@ -35,23 +34,11 @@ function manejadorErrores(err, req, res, next) {
   const mensaje = (err.expose && status < 500 && err.message) || MENSAJES[status] || 'Ocurrió un error inesperado';
 
   res.status(status);
-  const esApi = req.originalUrl.startsWith('/api/');
-  if (esApi || req.accepts(['html', 'json']) === 'json' || req.xhr || req.is('application/json')) {
-    const cuerpo = { ok: false, error: mensaje };
-    if (err.detalles && status < 500) cuerpo.detalles = err.detalles;
-    if (status >= 500 && req.id) cuerpo.requestId = req.id; // para buscar el error en los logs
-    return res.json(cuerpo);
-  }
-
-  // Valores por defecto por si el error ocurrió antes de preparar las vistas
-  res.locals.csrfToken = res.locals.csrfToken || (req.session && req.session.csrfToken) || '';
-  res.locals.usuario = res.locals.usuario || null;
-  res.locals.aviso = res.locals.aviso || null;
-  res.locals.rutaActual = '/';
-  res.locals.v = res.locals.v || '';
-  Object.assign(res.locals, formato);
-  // En las páginas web se mantienen los mensajes genéricos de siempre.
-  return res.render('error', { titulo: MENSAJES[status] || mensaje, status, mensaje: MENSAJES[status] || mensaje });
+  // Siempre JSON: la interfaz React muestra el mensaje. Nunca trazas ni SQL.
+  const cuerpo = { ok: false, error: mensaje };
+  if (err.detalles && status < 500) cuerpo.detalles = err.detalles;
+  if (status >= 500 && req.id) cuerpo.requestId = req.id; // para buscar el error en los logs
+  return res.json(cuerpo);
 }
 
 module.exports = { noEncontrado, manejadorErrores };

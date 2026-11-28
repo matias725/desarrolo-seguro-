@@ -1,6 +1,11 @@
-// Páginas web nuevas: cuenta, 2FA, pedidos y panel de administración.
-// Se prueba sobre todo el CONTROL DE ACCESO del lado del servidor y que el
-// contenido escrito por usuarios se muestre escapado.
+// Interfaz React (SPA) servida por Express.
+// La interfaz es solo presentación: el CONTROL DE ACCESO se hace siempre en la
+// API (/api/v1). Aquí se prueba que:
+//  - Express entrega la SPA para las rutas de la interfaz y JSON para la API,
+//  - el HTML compilado no trae scripts inline (la CSP los bloquearía),
+//  - los datos que la interfaz necesita para decidir (pedido propio, admin
+//    con 2FA) vienen del servidor y no se pueden falsificar desde el navegador.
+// Requiere la interfaz compilada: cd frontend && npm ci && npm run build
 process.env.TRUST_PROXY = '1';
 process.env.LIMITE_LOGIN_15MIN = '1000';
 process.env.LIMITE_REGISTRO_HORA = '1000';
@@ -10,6 +15,8 @@ process.env.LIMITE_API_5MIN = '100000';
 
 const { test, describe, after } = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
 const request = require('supertest');
 const app = require('../src/app');
 const { pool } = require('../src/config/db');
@@ -20,8 +27,8 @@ after(() => pool.end());
 
 let ipN = 10;
 const ipNueva = () => `198.51.100.${ipN++}`;
-// Petición de página HTML con la misma sesión que el cliente de la API.
-const pagina = (c, url) => c.agente.get(url).set('X-Forwarded-For', c.ip).set('Accept', 'text/html');
+const html = (url) => request(app).get(url).set('Accept', 'text/html');
+const DIST = path.join(__dirname, '..', 'frontend', 'dist');
 
 async function itemDisponible(c) {
   const r = await c.get('/api/v1/restaurantes/1/platos?porPagina=1');
@@ -29,46 +36,77 @@ async function itemDisponible(c) {
   return r.body.datos[0].id;
 }
 
-describe('Páginas de cuenta', () => {
-  test('sin sesión: las páginas privadas llevan a /ingresar y vuelven después', async () => {
-    const anonimo = request(app);
-    for (const ruta of ['/cuenta', '/mis-pedidos', '/admin']) {
-      const r = await anonimo.get(ruta);
-      assert.strictEqual(r.status, 302, ruta);
-      assert.strictEqual(r.headers.location, `/ingresar?volver=${encodeURIComponent(ruta)}`);
-    }
-    for (const ruta of ['/ingresar', '/registro', '/recuperar']) {
-      const r = await anonimo.get(ruta);
+describe('SPA servida por Express', () => {
+  test('las rutas de la interfaz devuelven la SPA (index.html)', async () => {
+    for (const ruta of ['/', '/restaurantes/1', '/restaurantes/1/carrito', '/pedidos/K7P2QX9M', '/ingresar', '/registro', '/recuperar', '/cuenta', '/mis-pedidos', '/admin']) {
+      const r = await html(ruta);
       assert.strictEqual(r.status, 200, ruta);
-      assert.match(r.text, /name="csrf-token"/);
+      assert.match(r.headers['content-type'], /text\/html/);
+      assert.match(r.text, /<div id="raiz">/, ruta);
+      assert.strictEqual(r.headers['cache-control'], 'no-cache');
+      assert.strictEqual(r.headers['set-cookie'], undefined, `${ruta}: entregar la SPA no crea sesiones`);
     }
   });
 
-  test('ninguna página nueva usa scripts inline (la CSP los bloquearía)', async () => {
-    const c = await cliente(ipNueva());
-    await nuevoUsuario(c);
+  test('la API nunca devuelve la SPA: rutas desconocidas -> 404 JSON sin stack', async () => {
+    for (const ruta of ['/api/v1/no-existe', '/api/otra']) {
+      const r = await html(ruta);
+      assert.strictEqual(r.status, 404, ruta);
+      assert.match(r.headers['content-type'], /application\/json/);
+      assert.strictEqual(r.body.ok, false);
+      assert.doesNotMatch(r.text, /<div id="raiz">|at \w+ \(/);
+    }
+  });
+
+  test('peticiones que no aceptan HTML no reciben la SPA', async () => {
+    const r = await request(app).get('/cuenta').set('Accept', 'application/json');
+    assert.strictEqual(r.status, 404);
+    assert.match(r.headers['content-type'], /application\/json/);
+  });
+
+  test('el HTML compilado no tiene scripts ni estilos inline (CSP estricta)', async () => {
+    const r = await html('/');
+    const scripts = r.text.match(/<script\b[^>]*>/g) || [];
+    assert.ok(scripts.length > 0);
+    for (const s of scripts) assert.match(s, /\ssrc="\/assets\/[\w-]+\.js"/, s);
+    assert.doesNotMatch(r.text, /<script\b[^>]*>[^<]+<\/script>/, 'script inline');
+    assert.doesNotMatch(r.text, /\son[a-z]+="/i, 'atributos on*= inline');
+    assert.doesNotMatch(r.text, /\sstyle="/i, 'estilos inline');
+    const csp = r.headers['content-security-policy'];
+    assert.match(csp, /script-src 'self'(;|$)/);
+    assert.match(csp, /style-src 'self'(;|$)/);
+  });
+
+  test('los recursos compilados se cachean como inmutables y sin source maps', async () => {
+    const js = /src="(\/assets\/[\w-]+\.js)"/.exec((await html('/')).text)[1];
+    const r = await request(app).get(js);
+    assert.strictEqual(r.status, 200);
+    assert.match(r.headers['cache-control'], /immutable/);
+    assert.ok(!fs.readdirSync(path.join(DIST, 'assets')).some((f) => f.endsWith('.map')), 'no se publican source maps');
+    assert.strictEqual((await request(app).get('/assets/no-existe.js')).status, 404);
+  });
+
+  test('la URL antigua index.php?id= redirige a la ruta de la SPA', async () => {
+    assert.strictEqual((await request(app).get('/index.php?id=3')).headers.location, '/restaurantes/3');
+    assert.strictEqual((await request(app).get(`/index.php?id=${encodeURIComponent('1 OR 1=1')}`)).headers.location, '/');
+  });
+});
+
+describe('Cuenta', () => {
+  test('sin sesión, los datos privados no salen de la API', async () => {
     const anonimo = await cliente(ipNueva());
-    const rutas = [
-      ...['/ingresar', '/registro'].map((ruta) => [anonimo, ruta]),
-      ...['/', '/recuperar', '/cuenta', '/mis-pedidos', '/restaurantes/1/carrito'].map((ruta) => [c, ruta]),
-    ];
-    for (const [quien, ruta] of rutas) {
-      const r = await pagina(quien, ruta);
-      assert.strictEqual(r.status, 200, ruta);
-      const scripts = r.text.match(/<script\b[^>]*>/g) || [];
-      assert.ok(scripts.length > 0);
-      assert.ok(scripts.every((s) => /\ssrc="\/js\/[a-z]+\.js\?v=[a-f0-9]{10}"/.test(s)), `${ruta}: ${scripts.join(' ')}`);
-      assert.doesNotMatch(r.text, /\son[a-z]+="/i, `${ruta}: atributos on*= inline`);
+    for (const ruta of ['/api/v1/auth/yo', '/api/v1/mis-pedidos', '/api/v1/auth/sesiones']) {
+      assert.strictEqual((await anonimo.get(ruta)).status, 401, ruta);
     }
   });
 
-  test('/cuenta muestra los datos del usuario con sesión, escapados', async () => {
+  test('/auth/yo entrega lo que la interfaz necesita, sin secretos', async () => {
     const c = await cliente(ipNueva());
     const u = await nuevoUsuario(c);
-    const r = await pagina(c, '/cuenta');
+    const r = await c.get('/api/v1/auth/yo');
     assert.strictEqual(r.status, 200);
-    assert.ok(r.text.includes(u.email));
-    assert.match(r.text, /Activar verificación en dos pasos/);
+    assert.strictEqual(r.body.datos.email, u.email);
+    assert.doesNotMatch(JSON.stringify(r.body), /password|hash|totp_secreto|secreto/i);
   });
 
   test('el correo de recuperación lleva a /recuperar con el código después de "#"', async () => {
@@ -82,44 +120,39 @@ describe('Páginas de cuenta', () => {
   });
 });
 
-describe('Panel de administración (página)', () => {
-  test('un cliente recibe 404: el panel no se revela', async () => {
+describe('Panel de administración', () => {
+  test('un cliente no obtiene datos de admin aunque abra /admin', async () => {
     const c = await cliente(ipNueva());
     await nuevoUsuario(c);
-    const r = await pagina(c, '/admin');
-    assert.strictEqual(r.status, 404);
-    assert.doesNotMatch(r.text, /admin-tabs|Panel de administración/);
-    assert.doesNotMatch((await pagina(c, '/')).text, /href="\/admin"/, 'el menú no muestra el enlace');
+    assert.strictEqual((await c.get('/api/v1/auth/yo')).body.datos.rol, 'cliente');
+    for (const ruta of ['/api/v1/admin/estadisticas', '/api/v1/admin/pedidos', '/api/v1/admin/usuarios']) {
+      assert.strictEqual((await c.get(ruta)).status, 403, ruta);
+    }
   });
 
-  test('admin sin 2FA: la página pide activarla; con 2FA: muestra el panel', async () => {
+  test('admin sin 2FA: la API lo rechaza; con 2FA: entrega los datos', async () => {
     const sin = await cliente(ipNueva());
     await nuevoUsuario(sin, { rol: 'admin', password: 'AdminClave123' });
-    const r1 = await pagina(sin, '/admin');
-    assert.strictEqual(r1.status, 200);
-    assert.match(r1.text, /deben activar la verificación en dos pasos/);
-    assert.doesNotMatch(r1.text, /id="admin-tabs"/);
+    assert.strictEqual((await sin.get('/api/v1/admin/estadisticas')).status, 403);
 
     const con = await cliente(ipNueva());
     await nuevoAdmin(con);
-    const r2 = await pagina(con, '/admin');
-    assert.strictEqual(r2.status, 200);
-    assert.match(r2.text, /id="admin-tabs"/);
-    assert.match(r2.text, /src="\/js\/admin\.js\?v=/);
+    assert.strictEqual((await con.get('/api/v1/admin/estadisticas')).status, 200);
   });
 
-  test('si le quitan el rol, pierde el panel al instante (se lee de la BD)', async () => {
+  test('si le quitan el rol, pierde el acceso al instante (se lee de la BD)', async () => {
     const jefe = await cliente(ipNueva());
     await nuevoAdmin(jefe);
     const otro = await cliente(ipNueva());
     const u = await nuevoAdmin(otro);
-    assert.strictEqual((await pagina(otro, '/admin')).status, 200);
+    assert.strictEqual((await otro.get('/api/v1/admin/pedidos')).status, 200);
     assert.strictEqual((await jefe.patch(`/api/v1/admin/usuarios/${u.id}`, { rol: 'cliente' })).status, 200);
-    assert.strictEqual((await pagina(otro, '/admin')).status, 404);
+    assert.strictEqual((await otro.get('/api/v1/admin/pedidos')).status, 403);
+    assert.strictEqual((await otro.get('/api/v1/auth/yo')).body.datos.rol, 'cliente');
   });
 });
 
-describe('Pedidos en la web', () => {
+describe('Pedidos', () => {
   test('confirmar, seguir, ver en el historial y cancelar solo el dueño', async () => {
     const c = await cliente(ipNueva());
     await nuevoUsuario(c);
@@ -130,36 +163,29 @@ describe('Pedidos en la web', () => {
     assert.strictEqual(r.status, 201);
     const { codigo } = r.body.datos;
 
-    const seguimiento = await pagina(c, `/pedidos/${codigo}`);
+    const seguimiento = await c.get(`/api/v1/pedidos/${codigo}`);
     assert.strictEqual(seguimiento.status, 200);
-    assert.ok(seguimiento.text.includes(codigo));
-    assert.ok(seguimiento.text.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'la nota se muestra escapada');
-    assert.ok(!seguimiento.text.includes(nota));
-    assert.match(seguimiento.text, /id="cancelar-pedido"/);
+    assert.strictEqual(seguimiento.body.datos.nota, nota, 'la nota llega como texto; React la escapa');
+    assert.strictEqual(seguimiento.body.datos.puedeCancelar, true);
 
     // Otra persona con el código ve el estado, pero no puede cancelarlo.
     const extrano = await cliente(ipNueva());
-    const ajena = await pagina(extrano, `/pedidos/${codigo}`);
+    const ajena = await extrano.get(`/api/v1/pedidos/${codigo}`);
     assert.strictEqual(ajena.status, 200);
-    assert.doesNotMatch(ajena.text, /id="cancelar-pedido"/);
+    assert.strictEqual(ajena.body.datos.puedeCancelar, false);
     assert.strictEqual((await extrano.post(`/api/v1/pedidos/${codigo}/cancelar`)).status, 403);
 
-    assert.ok((await pagina(c, '/mis-pedidos')).text.includes(codigo));
+    assert.ok(JSON.stringify((await c.get('/api/v1/mis-pedidos')).body.datos).includes(codigo));
     assert.strictEqual((await c.post(`/api/v1/pedidos/${codigo}/cancelar`)).status, 200);
-    assert.doesNotMatch((await pagina(c, `/pedidos/${codigo}`)).text, /id="cancelar-pedido"/);
+    assert.strictEqual((await c.get(`/api/v1/pedidos/${codigo}`)).body.datos.puedeCancelar, false);
   });
 
-  test('/seguimiento valida el código y no permite redirecciones raras', async () => {
-    const anonimo = request(app);
-    const ok = await anonimo.get('/seguimiento?codigo=k7p2qx9m');
-    assert.strictEqual(ok.headers.location, '/pedidos/K7P2QX9M');
-    for (const malo of ['//evil.com', '../admin', 'ABC', 'K7P2QX9M/../../x', '<script>']) {
-      const r = await anonimo.get(`/seguimiento?codigo=${encodeURIComponent(malo)}`);
-      assert.strictEqual(r.status, 302);
-      assert.strictEqual(r.headers.location, '/', malo);
+  test('códigos de pedido inválidos o inexistentes -> 4xx', async () => {
+    for (const malo of ['NOEXISTE', "1' OR '1'='1", 'abc']) {
+      const r = await request(app).get(`/api/v1/pedidos/${encodeURIComponent(malo)}`);
+      assert.ok([400, 404].includes(r.status), `${malo}: ${r.status}`);
+      assert.doesNotMatch(r.text, /syntax|postgres|stack/i);
     }
-    assert.strictEqual((await anonimo.get('/pedidos/NOEXISTE')).status, 404);
-    assert.strictEqual((await anonimo.get("/pedidos/1' OR '1'='1")).status, 404);
   });
 });
 

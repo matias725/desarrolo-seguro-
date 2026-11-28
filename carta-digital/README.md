@@ -1,4 +1,4 @@
-# Carta Digital — Node.js + Express + PostgreSQL (MVC) · Backend v2
+# Carta Digital — React + Node.js + Express + PostgreSQL · v2
 
 Tercera entrega de **Desarrollo Seguro**: la carta digital de `pnkSecurity`
 (PHP + MySQL) reescrita en **Node.js + Express + PostgreSQL** con arquitectura
@@ -13,14 +13,11 @@ informe de pentesting.
 
 ## 1. Funcionalidades
 
-| Funcionalidad | Ruta |
+| Funcionalidad | Dónde |
 |---|---|
-| Listado de restaurantes | `GET /` |
-| Carta del restaurante (destacados, cartas → categorías → platos) | `GET /restaurantes/:id` |
-| Ver pedido (carrito) | `GET /restaurantes/:id/carrito` |
-| Agregar / quitar / vaciar pedido | `POST /restaurantes/:id/carrito[/eliminar\|/vaciar]` |
-| Publicar comentario (requiere sesión) | `POST /restaurantes/:id/comentarios` |
-| Iniciar / cerrar sesión | `POST /login`, `POST /logout` |
+| **Interfaz React** (SPA, `frontend/`) | todas las rutas que no son `/api`, `/assets`, `/img`, `/health` |
+| Listado de restaurantes / carta / carrito | `/`, `/restaurantes/:id`, `/restaurantes/:id/carrito` |
+| Login, registro, recuperar contraseña, cuenta, pedidos, panel admin | `/ingresar`, `/registro`, `/recuperar`, `/cuenta`, `/mis-pedidos`, `/admin` |
 | Healthcheck (Docker / balanceador) | `GET /health` |
 | URL antigua `index.php?id=1` | redirige a `/restaurantes/1` |
 | **API REST v1** (63 endpoints, ver sección 7) | `/api/v1/...` |
@@ -30,8 +27,8 @@ informe de pentesting.
 
 ## 1.1 Novedades del backend v2
 
-El **front-end no cambia** (`src/views/` y `public/` quedan idénticos). Todo lo
-nuevo es del lado del servidor y se usa por la API:
+Todo lo nuevo es del lado del servidor y se usa por la API (que es lo único que
+consume la interfaz React):
 
 | Funcionalidad | Detalle |
 |---|---|
@@ -57,25 +54,38 @@ nuevo es del lado del servidor y se usa por la API:
 
 ---
 
-## 1.3 Páginas web (frontend v2)
+## 1.3 Interfaz React (`frontend/`)
 
-Mismo estilo visual que la carta original, sin librerías externas y sin scripts
-inline (la CSP `script-src 'self'` sigue intacta). Las acciones usan la API
-`/api/v1`, así la web y la API comparten validación, permisos y auditoría.
+**React 19 + React Router 7, compilada con Vite 8**. Express sirve la carpeta
+`frontend/dist` desde el mismo origen que la API, así la cookie de sesión sigue
+siendo `HttpOnly` + `SameSite=Lax` y no hace falta CORS. La interfaz solo habla
+con `/api/v1`: la validación, los permisos y la auditoría están en el servidor.
 
-| Página | Qué hace |
+- **CSP intacta** (`script-src 'self'`, `style-src 'self'`): el HTML compilado no
+  tiene scripts ni estilos inline (lo comprueba `tests/paginas.test.js`).
+- **XSS**: React escapa todo lo que pinta; no se usa `dangerouslySetInnerHTML`
+  (Semgrep `p/react` lo vigila en Jenkins).
+- **CSRF**: `src/api.js` pide el token a `GET /api/v1/auth/csrf` y lo envía en
+  `X-CSRF-Token` en cada POST/PATCH/DELETE.
+- **Sin source maps** en producción; versiones exactas (`.npmrc save-exact`) y
+  `npm audit` de la interfaz en el pipeline.
+- Redirecciones tras el login solo a rutas internas (`rutaSegura`); el token de
+  recuperación va después de `#` y se borra de la URL al leerlo.
+
+| Ruta | Qué hace |
 |---|---|
-| `/ingresar`, `/verificar` | Login y segundo paso con el código de la app (o un código de respaldo) |
+| `/ingresar` | Login y segundo paso con el código de la app (o un código de respaldo) |
 | `/registro` | Crear cuenta de cliente |
-| `/recuperar` | Pedir el enlace por correo y crear la contraseña nueva (el código va después de `#`, nunca llega a los logs) |
+| `/recuperar` | Pedir el enlace por correo y crear la contraseña nueva |
 | `/cuenta` | Datos, cambiar contraseña, activar 2FA con **código QR**, códigos de respaldo, sesiones abiertas |
 | `/restaurantes/:id/carrito` | Cantidades − / + y **confirmar pedido** (mesa y nota) |
-| `/pedidos/:codigo` | Seguimiento en vivo (se actualiza solo) y cancelar si sigue pendiente |
-| `/mis-pedidos` | Historial y "seguir un pedido por código" |
-| `/admin` | Panel: resumen de ventas, pedidos (avanzar estados), restaurantes y carta (CRUD), comentarios, usuarios, alertas y auditoría |
+| `/pedidos/:codigo` | Seguimiento en vivo (se actualiza solo) y cancelar si es tuyo y sigue pendiente |
+| `/mis-pedidos` | Historial |
+| `/admin` | Panel: resumen, pedidos (avanzar estados), restaurantes y carta (CRUD), comentarios, usuarios, alertas y auditoría (se carga aparte, solo para admins) |
 
-`/admin` vuelve a leer el rol desde la BD en cada visita (a un cliente le responde
-404) y exige 2FA; cada acción del panel pasa otra vez por `requiereAdmin` en la API.
+Ocultar `/admin` en la interfaz es solo comodidad: cada dato del panel lo entrega
+la API después de `requiereAdmin`, que relee el rol desde la BD y exige sesión
+iniciada con 2FA.
 
 ## 2. Arquitectura MVC
 
@@ -92,15 +102,6 @@ carta-digital/
 │   │   ├── restauranteModel.js  cartaModel.js  comentarioModel.js
 │   │   ├── usuarioModel.js      pedidoModel.js auditoriaModel.js
 │   │   └── catalogoAdminModel.js
-│   ├── views/               # V — plantillas EJS (escapan HTML por defecto)
-│   │   ├── partials/ (head, footer, plato)
-│   │   ├── inicio.ejs  carta.ejs  carrito.ejs  error.ejs
-│   ├── controllers/         # C — lógica de cada caso de uso
-│   │   ├── cartaController.js
-│   │   ├── carritoController.js
-│   │   ├── comentarioController.js
-│   │   └── authController.js
-│   ├── routes/index.js      # Rutas de la web (HTML)
 │   ├── api/                 # API REST v1
 │   │   ├── rutas.js         # Tabla única de endpoints (genera router + Swagger)
 │   │   ├── schemas.js       # Validación Zod de params, query y body
@@ -110,17 +111,19 @@ carta-digital/
 │   │   └── controllers/     # publico, auth, carrito, pedido, admin
 │   ├── services/            # Lógica compartida web + API: carrito, autenticación, bloqueo,
 │   │                        # 2FA (totp), recuperación, sesiones, alertas, correo (SES), cifrado
-│   ├── middlewares/         # csrf.js, auth.js, errores.js, limites.js
+│   ├── middlewares/         # csrf.js, errores.js, limites.js
 │   └── utils/               # validacion.js, formato.js, async.js, http.js
-├── public/                  # CSS, JS del navegador e imágenes
+├── frontend/                # V — interfaz React (Vite): src/{paginas,componentes,api.js}
+│                            #     npm run build -> frontend/dist (lo sirve Express)
+├── public/                  # Imágenes de restaurantes y platos
 ├── db/init/                 # 01_schema, 02_datos, 03_usuario_app, 04_backend_v2, 05_permisos_v2,
 │                            # 06_seguridad, 07_permisos_seguridad
 ├── scripts/                 # init-db.js, migrar-db.js, crear-usuario.js
-└── tests/                   # seguridad (23) + api (45) + seguridad-cuentas (23) + paginas (9) + limites-pg (3) = 103 pruebas
+└── tests/                   # seguridad (23) + api (45) + seguridad-cuentas (23) + paginas (9) + limites-pg (3) = 122 pruebas
 ```
 
 Flujo de una petición: **ruta → middlewares (helmet, sesión, CSRF, login) →
-controlador → modelo (PostgreSQL) → vista EJS → respuesta**.
+controlador → modelo (PostgreSQL) → JSON**, y la interfaz React lo muestra.
 
 ---
 
@@ -181,11 +184,16 @@ npm run crear-admin       # administrador (acceso a /api/v1/admin/...)
 Levantar la app:
 
 ```bash
-npm run dev     # desarrollo, se reinicia al guardar
+(cd frontend && npm ci && npm run build)   # compila la interfaz en frontend/dist
+npm run dev     # servidor, se reinicia al guardar
 npm start       # normal
 ```
 
 Abrir http://localhost:3000
+
+Para trabajar en la interfaz con recarga en caliente: deja el servidor corriendo
+y en otra terminal `cd frontend && npm run dev` (Vite en http://localhost:5173
+reenvía `/api` al puerto 3000).
 
 ---
 
@@ -195,7 +203,9 @@ Abrir http://localhost:3000
 NODE_ENV=test TEST_EMAIL=cliente@correo.cl TEST_PASSWORD='clave_cliente' npm test
 ```
 
-**103 pruebas**: `seguridad.test.js` (web), `paginas.test.js` (páginas nuevas: control de acceso, escape de datos, sin scripts inline), `api.test.js` (API: inyección SQL,
+Antes compila la interfaz (`cd frontend && npm run build`).
+
+**122 pruebas**: `seguridad.test.js` (ataques del PHP original contra la API), `paginas.test.js` (SPA servida por Express: sin scripts inline, API siempre JSON, control de acceso que usa la interfaz), `asvs.test.js` (6 controles ASVS), `api.test.js` (API: inyección SQL,
 CSRF, mass assignment, precios manipulados, control de acceso por rol, flujo de
 pedidos, moderación, auditoría, fuerza bruta...) y `seguridad-cuentas.test.js`
 (bloqueo por cuenta desde IPs distintas, 2FA con anti-replay y códigos de
@@ -206,7 +216,7 @@ Ejecutar contra la base de **desarrollo o QA**, nunca producción (las pruebas
 crean pedidos, comentarios y platos de prueba). Sin las variables `TEST_*` se
 omiten las pruebas que necesitan iniciar sesión.
 
-`npm audit` → **0 vulnerabilidades** en las dependencias.
+`npm audit` → **0 vulnerabilidades** en el servidor y en la interfaz (`cd frontend && npm audit`).
 
 ---
 
@@ -216,7 +226,7 @@ omiten las pruebas que necesitan iniciar sesión.
 |---|---|
 | **Inyección SQL** en `index.php?id=`, `carrito.php`, `procesalogin.php`, `grcomentarios.php` (concatenación de `$_GET`/`$_POST`) | Todas las consultas usan parámetros `$1, $2` (`pg`). Además los ids se validan como enteros (`parseId`): `1 OR 1=1` → 404 |
 | **Contraseñas en texto plano** en la tabla `usuarios` | Hash **bcrypt** (costo 12). El repositorio no contiene usuarios ni claves |
-| **XSS almacenado** en comentarios (se imprimían sin escapar) | EJS escapa todo con `<%= %>`, **CSP** `script-src 'self'` sin scripts inline, longitud máxima |
+| **XSS almacenado** en comentarios (se imprimían sin escapar) | La API devuelve JSON y React escapa todo al pintarlo (sin `dangerouslySetInnerHTML`), **CSP** `script-src 'self'` sin scripts inline, longitud máxima |
 | **Suplantación en comentarios** (el nombre venía del formulario) | El autor se toma de la sesión (`usuario_id`); solo usuarios autenticados comentan |
 | **Sin protección CSRF** | Token sincronizado por sesión en todos los POST + cookie `SameSite=Lax` |
 | **Fijación de sesión** | `session.regenerate()` al iniciar sesión |

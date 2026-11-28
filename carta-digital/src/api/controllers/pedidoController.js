@@ -51,10 +51,17 @@ async function crear(req, res) {
 }
 
 // GET /pedidos/:codigo — seguimiento con el código (no expone datos del cliente)
+function esDueno(req, pedido) {
+  return Boolean(
+    (req.session.usuario && pedido.usuario_id === req.session.usuario.id) || (req.session.pedidos || []).includes(pedido.codigo)
+  );
+}
+
 async function seguimiento(req, res) {
   const pedido = await Pedido.buscarPorCodigo(req.valid.params.codigo);
   if (!pedido) throw noEncontrado('Pedido');
-  ok(res, vistaPublica(pedido));
+  // puedeCancelar solo informa a la interfaz; cancelar() vuelve a validarlo.
+  ok(res, { ...vistaPublica(pedido), puedeCancelar: esDueno(req, pedido) && pedido.estado === 'pendiente' });
 }
 
 // POST /pedidos/:codigo/cancelar — solo quien lo hizo y solo si sigue pendiente
@@ -62,10 +69,7 @@ async function cancelar(req, res) {
   const pedido = await Pedido.buscarPorCodigo(req.valid.params.codigo);
   if (!pedido) throw noEncontrado('Pedido');
 
-  const esDueno =
-    (req.session.usuario && pedido.usuario_id === req.session.usuario.id) ||
-    (req.session.pedidos || []).includes(pedido.codigo);
-  if (!esDueno) throw httpError(403, 'Solo quien hizo el pedido puede cancelarlo');
+  if (!esDueno(req, pedido)) throw httpError(403, 'Solo quien hizo el pedido puede cancelarlo');
   if (pedido.estado !== 'pendiente') throw httpError(409, `No se puede cancelar: el pedido ya está "${pedido.estado}"`);
 
   const actualizado = await Pedido.cambiarEstado(pedido.id, 'pendiente', 'cancelado');

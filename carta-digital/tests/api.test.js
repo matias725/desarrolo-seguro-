@@ -169,11 +169,12 @@ describe('API: carrito y pedidos', () => {
     assert.strictEqual(res.body.error, 'Producto no disponible');
   });
 
-  test('la web y la API comparten el carrito', async () => {
+  test('el carrito vive en la sesión: otra sesión no lo ve', async () => {
     const c = await cliente();
-    await c.post('/restaurantes/1/carrito', { itemId: 5 }); // ruta web (fetch de app.js)
-    const res = await c.get('/api/v1/restaurantes/1/carrito');
-    assert.strictEqual(res.body.datos.cantidad, 1);
+    await c.post('/api/v1/restaurantes/1/carrito', { itemId: 5 });
+    assert.strictEqual((await c.get('/api/v1/restaurantes/1/carrito')).body.datos.cantidad, 1);
+    const otro = await cliente();
+    assert.strictEqual((await otro.get('/api/v1/restaurantes/1/carrito')).body.datos.cantidad, 0);
   });
 
   test('pedido desde el carrito: total calculado en el servidor, carrito vaciado', async () => {
@@ -264,14 +265,15 @@ describe('API: autenticación', () => {
     assert.strictEqual(res.body.error, 'Correo o contraseña incorrectos');
   });
 
-  test('comentar por API con sesión y verlo escapado en la web', conCliente, async () => {
+  test('comentar por API con sesión: se devuelve como dato JSON, no como HTML', conCliente, async () => {
     const c = await cliente();
     await c.login(TEST_EMAIL, TEST_PASSWORD);
     const payload = `<img src=x onerror=alert(${Date.now()})>`;
     const res = await c.post('/api/v1/restaurantes/1/comentarios', { comentario: payload });
     assert.strictEqual(res.status, 201);
-    const pagina = await request(app).get('/restaurantes/1');
-    assert.ok(!pagina.text.includes(payload));
+    const lista = await request(app).get('/api/v1/restaurantes/1/comentarios?porPagina=50');
+    assert.match(lista.headers['content-type'], /application\/json/);
+    assert.ok(lista.body.datos.some((x) => x.comentario === payload)); // texto literal; React lo escapa al pintarlo
   });
 
   test('cliente no puede usar endpoints de admin -> 403', conCliente, async () => {
@@ -317,7 +319,6 @@ describe('API: administración', () => {
     // Aparece en la API pública y en la web
     let carta = await request(app).get(`/api/v1/restaurantes/${restoId}/carta`);
     assert.strictEqual(carta.body.datos[0].categorias[0].items[0].nombre, 'Pescado frito');
-    assert.match((await request(app).get(`/restaurantes/${restoId}`)).text, /Pescado frito/);
 
     // Editar precio y ocultar
     res = await admin.patch(`/api/v1/admin/items/${itemId}`, { precio: 9900, visible: false });
@@ -365,18 +366,19 @@ describe('API: administración', () => {
     assert.strictEqual((await c.post(`/api/v1/pedidos/${codigo}/cancelar`)).status, 409);
   });
 
-  test('moderación: un comentario oculto no aparece en la web', async () => {
+  test('moderación: un comentario oculto no aparece en la lista pública', async () => {
     const c = await cliente();
     const email = `mod${Date.now()}@carta.test`;
     const reg = await c.post('/api/v1/auth/registro', { nombre: 'Moderado', email, password: 'ClaveSegura12' });
     c.csrf = reg.body.datos.csrfToken;
     const texto = `Spam de prueba ${Date.now()}`;
     const com = await c.post('/api/v1/restaurantes/1/comentarios', { comentario: texto });
-    assert.match((await request(app).get('/restaurantes/1')).text, new RegExp(texto));
+    const publicos = async () => JSON.stringify((await request(app).get('/api/v1/restaurantes/1/comentarios?porPagina=50')).body.datos);
+    assert.match(await publicos(), new RegExp(texto));
 
     const res = await admin.patch(`/api/v1/admin/comentarios/${com.body.datos.id}`, { oculto: true });
     assert.strictEqual(res.status, 200);
-    assert.doesNotMatch((await request(app).get('/restaurantes/1')).text, new RegExp(texto));
+    assert.doesNotMatch(await publicos(), new RegExp(texto));
   });
 
   test('desactivar usuario bloquea su login; el admin no puede desactivarse a sí mismo', async () => {

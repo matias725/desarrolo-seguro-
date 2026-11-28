@@ -1,0 +1,21 @@
+{
+  "name": "carta-digital-frontend",
+  "private": true,
+  "version": "2.1.0",
+  "type": "module",
+  "description": "Interfaz React de Carta Digital (consume la API /api/v1)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router-dom": "7.18.7"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "6.3.0",
+    "vite": "8.4.0"
+  }
+}

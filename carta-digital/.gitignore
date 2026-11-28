@@ -7,3 +7,5 @@ coverage/
 .DS_Store
 reportes/
 .bd-ci.env
+frontend/node_modules/
+frontend/dist/
