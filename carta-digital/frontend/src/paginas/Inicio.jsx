@@ -42,7 +42,7 @@ export default function Inicio() {
     <>
       <section className="portada">
         <div className="contenedor">
-          <h1>Elige tu restaurante penkaaaaaaaaaaaaaaaaaaaaaa</h1>
+          <h1>Elige tu restaurante penkaaa</h1>
           <p>Revisa la carta, arma tu pedido y deja tu comentario.</p>
           <SeguirPedido />
         </div>
