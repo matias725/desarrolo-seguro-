@@ -2,7 +2,8 @@
 // Pipeline de Carta Digital (Programación Segura · CI3064)
 //
 //   Obtener commit -> Dependencias -> Verificación de seguridad en paralelo
-//   [Pruebas | Código (Semgrep) | Dependencias (npm audit backend + frontend)] -> Compilación -> Despliegue (scripts/desplegar.sh <ambiente> <commit>)
+//   [Pruebas | Código (Semgrep) | Dependencias (npm audit backend + frontend)] -> Compilación
+//   -> Aprobación (una persona aprueba en Jenkins; queda registrado quién) -> Despliegue (scripts/desplegar.sh <ambiente> <commit>)
 //
 // Umbral de bloqueo (cualquiera detiene el pipeline y NO se despliega):
 //   - Una prueba automatizada falla (incluye las pruebas de seguridad ASVS y las de la interfaz).
@@ -149,6 +150,26 @@ pipeline {
       }
     }
 
+    // Aprobación manual: el pipeline se detiene aquí con el botón "Aprobar despliegue".
+    // Jenkins registra quién aprobó (submitterParameter). Sin respuesta en 30 minutos
+    // la ejecución se cancela y no se publica nada.
+    stage('Aprobación') {
+      when { expression { return params.DESPLEGAR } }
+      steps {
+        script {
+          timeout(time: 30, unit: 'MINUTES') {
+            def aprobador = input(
+              message: "¿Publicar el commit ${env.COMMIT_CORTO} en ${params.AMBIENTE}?",
+              ok: 'Aprobar despliegue',
+              submitterParameter: 'APROBADO_POR'
+            )
+            env.APROBADO_POR = aprobador
+            echo "Despliegue aprobado por: ${aprobador}"
+          }
+        }
+      }
+    }
+
     stage('Despliegue') {
       when { expression { return params.DESPLEGAR } }
       steps {
@@ -168,7 +189,7 @@ pipeline {
       archiveArtifacts artifacts: 'carta-digital/reportes/**', allowEmptyArchive: true, fingerprint: true
     }
     success {
-      echo "PUBLICADO: commit ${env.COMMIT_CORTO} en ${params.AMBIENTE} -> https://carta-${params.AMBIENTE}.cartadigitalserena.app/health"
+      echo "PUBLICADO: commit ${env.COMMIT_CORTO} en ${params.AMBIENTE} (aprobado por ${env.APROBADO_POR ?: '-'}) -> https://carta-${params.AMBIENTE}.cartadigitalserena.app/health"
     }
     failure {
       echo "BLOQUEADO: el commit ${env.COMMIT_CORTO} no se desplegó. Revisa la etapa en rojo y los reportes archivados."
